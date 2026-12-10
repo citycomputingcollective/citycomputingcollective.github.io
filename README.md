@@ -25,7 +25,7 @@ Shared assets: `community.css`, `assets/site.js` (data, views, composer, saved i
 ## How the data flows
 
 ```
-GitHub Discussions ──► .github/workflows/discussions-feed.yml (on change + every 6 h)
+GitHub Discussions ──► .github/workflows/discussions-feed.yml (shortly after a post or reply is created, edited or deleted, and on a schedule that runs at least once a day)
                          └─► .github/scripts/export_discussions.py ──► data/discussions.json ──► assets/site.js
                          ├─► data/posts/<number>.json (GitHub-rendered body and replies)
                          ├─► feeds/*.xml (RSS), feeds/*.ics (calendars), see "Feeds and calendars" below
@@ -33,7 +33,7 @@ GitHub Discussions ──► .github/workflows/discussions-feed.yml (on change +
 data/taxonomy.json  ──► categories and research themes, shared by the exporter, the templates and the site
 ```
 
-- **The exporter** reads each discussion form using the templates in `.github/DISCUSSION_TEMPLATE/`, and keeps only what the site needs: title, link, category, author, activity, an excerpt, research themes, and a few form answers (stage, status, kind, geography, deadline, event date). Deadlines and event dates are normalised to `YYYY-MM-DD`.
+- **The exporter** reads each discussion form using the templates in `.github/DISCUSSION_TEMPLATE/`, and keeps only what the site needs: title, link, category, author, activity, an excerpt, research themes, and a few form answers (stage, status, kind, geography, deadline and its time zone, event date and location). Deadlines and event dates are normalised to `YYYY-MM-DD`. A date that cannot be read is kept as typed in `deadline_text` / `date_text` (the Action prints a `::warning::` with the discussion number) and the site says "see the post". Web addresses (`official`, `registration`) are kept exactly as typed. Replies are fetched newest first; `earlierComments` / `earlierReplies` in a post file count the ones that are only on GitHub. Posts in GitHub's own extra categories (General, Ideas, Polls, Show and tell) are listed under GitHub's category name, appear in `feeds/all.xml` and have no category feed; the repository owner can hide those categories in the Discussions settings.
 - **Introductions** contribute role, location, themes and collaboration goals only when the author ticks the People-directory box. Otherwise only the title and link are exported.
 - The workflow commits `data/`, `feeds/` and `sitemap.xml` only when something changed; Pages redeploys on that commit. Output is deterministic (no build-time timestamps), so unchanged content gives byte-identical files.
 - **`.github/workflows/checks.yml`** fails a pull request if a template's theme options drift from `data/taxonomy.json`, or if a feed, calendar, the sitemap or `follow.html` breaks the rules in `.github/scripts/check_feeds.py`.
@@ -125,9 +125,9 @@ Where the buttons are:
 - **`follow.html`**, the subscription centre. It is plain HTML, so it works without JavaScript: every row has its raw feed link. It lists all discussions, each category, unanswered questions, resources, each research theme (the network feed on urbanscience.ai), the events and deadlines calendars, and the weekly network digest.
 - **`community.html`**: "Follow this view" next to the result count. No filter follows all discussions, one kind of post follows its category feed, one theme follows `feeds/theme-<slug>.xml` (discussions only). A search, the Saved filter, or a kind plus a theme has no feed, so the button is hidden.
 - **`theme.html`**: Follow button for the network theme feed. **`member.html`**: Follow the member. **`post.html`**: Follow replies (reply feed and the GitHub thread). **`opportunities.html`**: Follow open calls (category feed and deadlines calendar) and Subscribe to events.
-- **Empty states** on every list: "Get notified" with "Be told when the first one is added."
+- **Empty states** carry no follow button. The header bell and the follow control at the top of each page are the entry points.
 - **Remind me** on each open call downloads a one-event `.ics` with the deadline and alarms 7 days and 1 day before.
-- **New since your last visit**: the browser keeps one time stamp per site in `localStorage` (`ccc:lastVisit:v1`). On a return visit, posts created after it get a "New" badge and the list says how many are new. Nothing breaks when storage is blocked.
+- **New since your last visit**: the browser keeps one time stamp per site in `localStorage` (`ccc:lastVisit:v1`). The time compared against is fixed per browser tab (`sessionStorage`, `visitBaseline:`), so the badges stay while you move between pages. On a return visit, posts created after it get a "New" badge and the list says how many are new. Nothing breaks when storage is blocked.
 
 ### Owner newsletter slot
 
