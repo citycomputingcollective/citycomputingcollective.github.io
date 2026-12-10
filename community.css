@@ -304,8 +304,10 @@ dialog.compose::backdrop{background:rgba(16,42,46,.45);backdrop-filter:blur(3px)
 .compose-detail .needs-title{margin:18px 0 8px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:850;color:var(--asphalt)}
 .needs{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 .needs li{font-size:12.5px;padding:5px 10px;border-radius:999px;background:var(--surface);border:1px solid var(--line)}
-.compose-actions{margin-top:auto;padding-top:22px}
-.compose-actions .hint{margin:10px 0 0;font-size:12.5px;color:var(--muted)}
+.compose-detail{position:sticky;top:0;align-self:start}
+.compose-foot{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 24px;border-top:1px solid var(--line);background:var(--concrete)}
+.compose-foot .hint{margin:0;font-size:12.5px;color:var(--muted);max-width:44ch}
+.compose-foot .button{flex:none}
 
 /* refinements: single-line facets, quieter cards, compact heroes */
 .chip-row{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x proximity;padding:2px 2px 8px;margin:0 -2px}
@@ -369,6 +371,9 @@ dialog.compose::backdrop{background:rgba(16,42,46,.45);backdrop-filter:blur(3px)
   dialog.compose{width:100vw;max-width:100vw;max-height:100dvh;height:100dvh;border-radius:0;margin:0}
   .compose-body{grid-template-columns:1fr}
   .compose-options{border-right:0;border-bottom:1px solid var(--line)}
+  .compose-detail{position:static}
+  .compose-foot{flex-direction:column-reverse;align-items:stretch;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+  .compose-foot .button{justify-content:center}
 }
 @media(prefers-reduced-motion:reduce){.skeleton i{animation:none}}
 
@@ -657,9 +662,6 @@ footer a:hover{color:var(--asphalt)}
 .list-meta .follow-slot+.link-btn.github{margin-left:0}
 .head-links .follow-btn{align-self:center}
 .empty-buttons{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.notify-note{margin:8px 0 0!important;font-size:14px}
-.empty-notify{display:flex;gap:12px 16px;flex-wrap:wrap;align-items:center;margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
-.empty-notify p{margin:0;color:var(--muted);font-size:15px}
 .badge.new{background:var(--lime);color:#2c4310}
 .new-count{margin:0;font-size:13px;font-weight:750;color:#2c4310;background:var(--lime);border-radius:999px;padding:3px 10px}
 .footer-links a,.footer-base a,.crumbs a{display:inline-block;padding:3px 0;line-height:1.5;min-height:24px}
@@ -686,3 +688,15 @@ footer a:hover{color:var(--asphalt)}
   .follow-how{grid-template-columns:1fr}
 }
 .new-count:empty{display:none}
+
+/* ---------------------------------------------------------------- fixes: long words, unreadable dates, phone composer */
+.post-card h3,.post-card .excerpt,.post-card .post-type,.post-main h1,.post-body,.reply,.person-card h3,.compact-item a{overflow-wrap:anywhere}
+.post-card>*,.event-body,.post-main,.person-head>div{min-width:0}
+.post-card .date-text{margin:8px 0 0;font-size:13.5px;color:var(--muted);overflow-wrap:anywhere}
+.post-facts dd small{color:var(--muted)}
+.compose-peek{display:none}
+@media(max-width:720px){
+  .compose-peek{display:block;font-size:13px;line-height:1.4;color:var(--asphalt)}
+  .peek-needs{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .peek-theme{display:block;margin-top:2px;color:#7a2e14}
+}

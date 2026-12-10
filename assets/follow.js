@@ -30,6 +30,9 @@
   }
   var FOLLOW_PAGE = new URL('follow.html', ROOT).href;
   // Keep example mode (?src=example) when going to the subscription centre.
+  function isExample() {
+    try { return new URLSearchParams(location.search).get('src') === 'example'; } catch (e) { return false; }
+  }
   function followPageHref() {
     var u = new URL('follow.html', ROOT);
     try {
@@ -51,14 +54,14 @@
   }
 
   var COPY = {
-    email: 'Blogtrottr, a free third-party service, can email you each new item. It shows ads, and every email has an unsubscribe link.',
-    reader: 'Apps such as Feedly collect updates from many sites in one place. Copy the address and add it to your reader.',
-    calendar: 'Subscribe once and new events appear in your calendar by themselves. Google Calendar can take up to a day to show changes.',
-    discussions: 'If you have a GitHub account, open the repository, choose Watch, then Custom, and tick Discussions. GitHub then notifies you of every new discussion.',
-    releases: 'If you have a GitHub account, open the repository, choose Watch, then Custom, and tick Releases. GitHub then notifies you of every new release.',
-    thread: 'Open this discussion on GitHub and press Subscribe. GitHub then notifies you of every reply.',
-    empty: 'Nothing has been published here yet. If you follow now, the first item will reach you when it appears.',
-    privacy: 'This site does not store anything about you. Email and reader services are run by the companies named here.'
+    email: 'Blogtrottr, a free service, emails you each new item. Its emails carry ads and an unsubscribe link.',
+    reader: 'Paste this address into Feedly or any other feed reader.',
+    calendar: 'New dates appear in your calendar by themselves. Google Calendar can take up to a day to update.',
+    discussions: 'With a GitHub account: open the repository, choose Watch, then Custom, and tick Discussions.',
+    releases: 'With a GitHub account: open the repository, choose Watch, then Custom, and tick Releases.',
+    thread: 'With a GitHub account: open this discussion and press Subscribe to hear about every reply.',
+    empty: 'Nothing here yet. Follow now and the first item will reach you.',
+    privacy: 'This site stores nothing about you. Email and reader services are run by the companies named here.'
   };
 
   var ICON = '<svg class="follow-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
@@ -211,6 +214,7 @@
         '</form></section>';
     }
 
+    var more = '';
     if (feed) {
       html += '<section class="follow-section" aria-labelledby="follow-h-email">' +
         '<h3 class="follow-h" id="follow-h-email">By email</h3>' +
@@ -222,12 +226,14 @@
         '<h3 class="follow-h" id="follow-h-reader">In a feed reader</h3>' +
         '<p class="follow-text">' + esc(COPY.reader) + '</p>' +
         copyField('follow-feed-url', 'Feed address', feed) +
-        '<div class="follow-row">' +
-        '<span data-follow-feedly>' + extLink('https://feedly.com/i/subscription/feed/' + enc(feed), 'Open in Feedly') + '</span>' +
-        extLink('https://feedbin.com/?subscribe=' + enc(feed), 'Open in Feedbin') +
-        '</div>' +
-        '<p class="follow-small"><a href="' + esc(feed) + '" target="_blank" rel="noopener">View the raw feed<span class="follow-sr"> (opens in a new tab)</span></a></p>' +
         '</section>';
+
+      more += '<div class="follow-more-item"><p class="follow-text">Open the feed straight in a reader.</p>' +
+        '<div class="follow-row">' +
+        '<span data-follow-feedly>' + extLink('https://feedly.com/i/subscription/feed/' + enc(feed), 'Feedly') + '</span>' +
+        extLink('https://feedbin.com/?subscribe=' + enc(feed), 'Feedbin') +
+        extLink(feed, 'View the raw feed') +
+        '</div></div>';
     }
 
     if (ics) {
@@ -242,8 +248,9 @@
         extLink('https://calendar.google.com/calendar/r?cid=' + enc(webcal), 'Google Calendar') +
         extLink('https://outlook.live.com/calendar/0/addfromweb?url=' + enc(ics) + '&name=' + enc(name), 'Outlook.com') +
         '</div>' +
-        copyField('follow-ics-url', 'Calendar address', ics) +
         '</section>';
+      more += '<div class="follow-more-item"><p class="follow-text">Calendar address, for any other calendar app.</p>' +
+        copyField('follow-ics-url', 'Calendar address', ics) + '</div>';
     }
 
     if (gh) {
@@ -251,11 +258,12 @@
       if (kind !== 'discussions' && kind !== 'releases' && kind !== 'thread') {
         kind = /\/discussions\/\d+/.test(gh) ? 'thread' : 'discussions';
       }
-      html += '<section class="follow-section" aria-labelledby="follow-h-gh">' +
-        '<h3 class="follow-h" id="follow-h-gh">On GitHub</h3>' +
-        '<p class="follow-text">' + esc(COPY[kind]) + '</p>' +
-        '<div class="follow-row">' + extLink(gh, 'Open on GitHub') + '</div>' +
-        '</section>';
+      more += '<div class="follow-more-item"><p class="follow-text">' + esc(COPY[kind]) + '</p>' +
+        '<div class="follow-row">' + extLink(gh, 'Open on GitHub') + '</div></div>';
+    }
+
+    if (more) {
+      html += '<details class="follow-more"><summary>Other ways to follow</summary>' + more + '</details>';
     }
 
     body.innerHTML = html;
@@ -307,7 +315,8 @@
       dialog.scrollTop = 0;
       var first = body.querySelector('a[href], button, input[type="email"]');
       if (first) first.focus(); else dialog.querySelector('.follow-close').focus();
-      if (feed) checkFeed(feed, myToken);
+      // Example previews (?src=example) show sample items, so an empty real feed would contradict the page.
+      if (feed && !isExample()) checkFeed(feed, myToken);
     });
   }
 
@@ -357,6 +366,22 @@
     e.preventDefault();
     el.click();
   });
+
+  // ---------- folded sections on follow pages ----------
+  // A link such as follow.html#themes opens the <details class="follow-group"> it points into.
+  function revealHash() {
+    var id = location.hash.slice(1);
+    if (!id) return;
+    var el = null;
+    try { el = document.getElementById(decodeURIComponent(id)); } catch (e) { return; }
+    if (!el) return;
+    for (var n = el; n; n = n.parentElement) { if (n.tagName === 'DETAILS') n.open = true; }
+    var inner = el.querySelector && el.querySelector('details.follow-group');
+    if (inner) inner.open = true;
+  }
+  window.addEventListener('hashchange', revealHash);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', revealHash);
+  else revealHash();
 
   window.Follow = { open: open, close: close, icon: ICON, __ready: true };
 })();

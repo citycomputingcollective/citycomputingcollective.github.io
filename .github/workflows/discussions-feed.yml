@@ -2,7 +2,7 @@ name: Refresh discussions feed
 
 # Exports GitHub Discussions to data/discussions.json so the static site can list, filter, and sort them,
 # and writes the feeds (RSS and calendars) and sitemap.xml that people follow.
-# Runs on a schedule, on demand, and whenever a discussion or comment changes.
+# Runs shortly after a discussion or reply is created, edited or deleted, once a day or more often on a schedule, and on demand.
 on:
   schedule:
     - cron: "17 */6 * * *"
@@ -10,11 +10,12 @@ on:
   discussion:
     types: [created, edited, deleted, transferred, category_changed, answered, unanswered]
   discussion_comment:
-    types: [created, deleted]
+    types: [created, edited, deleted]
 
 permissions:
   contents: write
   discussions: read
+  pages: write
 
 concurrency:
   group: discussions-feed
@@ -24,9 +25,9 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -41,6 +42,7 @@ jobs:
         run: python .github/scripts/check_feeds.py
 
       - name: Commit if changed
+        id: commit
         run: |
           if [ -z "$(git status --porcelain -- data feeds sitemap.xml)" ]; then
             echo "No changes to commit"
@@ -50,4 +52,18 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A data feeds sitemap.xml
           git commit -m "Refresh discussions feed"
+          # another run may have pushed since this one started
+          git pull --rebase
           git push
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the site
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A commit pushed with the workflow token does not start a GitHub Pages build
+          # (https://docs.github.com/en/actions/concepts/security/github_token), so ask for one.
+          # This has the same effect as a push to main and needs no extra commit.
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" --silent
+          echo "Requested a GitHub Pages build."
