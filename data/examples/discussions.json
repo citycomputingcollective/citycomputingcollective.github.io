@@ -105,7 +105,8 @@
    ],
    "fields": {
     "kind": "Call for papers",
-    "deadline": "2026-10-28",
+    "deadline": "2027-03-15",
+    "deadline_time": "23:59 AoE",
     "official": "https://example.org"
    }
   },
@@ -128,8 +129,9 @@
     "Urban AI & Simulation"
    ],
    "fields": {
-    "date": "2026-11-05",
+    "date": "2027-02-18",
     "format": "Online",
+    "location": "Video call; the link is sent after registration.",
     "registration": "https://example.org",
     "datetime": "15:00–16:00 UTC"
    }
