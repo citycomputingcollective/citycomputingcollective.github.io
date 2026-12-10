@@ -125,7 +125,17 @@
 
   // ------------------------------------------------------------------ new since your last visit (per browser, per site)
   const VISIT_KEY = 'ccc:lastVisit:v1' + (example ? ':example' : '');
-  const lastVisit = (() => { try { const v = Number(localStorage.getItem(VISIT_KEY)); return v > 0 ? v : null; } catch { return null; } })();
+  // The "since your last visit" time is fixed for the browser tab (sessionStorage), so it survives opening another page
+  // of this site; the stored time moves forward whenever a page is left.
+  const lastVisit = (() => {
+    try {
+      const base = sessionStorage.getItem('visitBaseline:' + VISIT_KEY);
+      if (base !== null) return Number(base) > 0 ? Number(base) : null;
+      const v = Number(localStorage.getItem(VISIT_KEY));
+      sessionStorage.setItem('visitBaseline:' + VISIT_KEY, String(v > 0 ? v : 0));
+      return v > 0 ? v : null;
+    } catch { return null; }
+  })();
   const stampVisit = () => { try { localStorage.setItem(VISIT_KEY, String(Date.now())); } catch { /* storage unavailable */ } };
   if (!lastVisit) stampVisit(); // first visit: show nothing now, remember the time for the next one
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stampVisit(); });
@@ -143,7 +153,7 @@
   };
 
   // ------------------------------------------------------------------ saved items (per browser)
-  const SAVE_KEY = 'ccc:saved:v1';
+  const SAVE_KEY = 'ccc:saved:v1' + (example ? ':example' : '');
   const saved = new Set((() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY) || '[]'); } catch { return []; } })());
   const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify([...saved])); } catch { /* storage unavailable */ } };
   const ICON_SAVE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 3.5h9a1 1 0 0 1 1 1v12.2l-5.5-3.6-5.5 3.6V4.5a1 1 0 0 1 1-1z"/></svg>';
@@ -192,6 +202,8 @@
       all: (data.discussions || []).slice(),
       generated: data.generated,
       cats: Object.fromEntries((tax.categories || []).map((c) => [c.slug, c])),
+      // GitHub's own name for categories that are not in taxonomy.json (General, Ideas, Polls, Show and tell)
+      catNames: Object.fromEntries((data.discussions || []).filter((d) => d.categoryName).map((d) => [d.category, d.categoryName])),
       categories: tax.categories || [],
       themes,
       themeBySlug: Object.fromEntries(themes.map((t) => [t.slug, t])),
@@ -227,14 +239,14 @@
       if (kind === 'theme-hub') themeHub(v, ctx);
       if (kind === 'member') memberHead(v, ctx);
       if (kind === 'post') postView(v, ctx);
-      if (kind === 'network') networkReleases(v);
+      if (kind === 'network') networkReleases(v, ctx);
     });
     views.forEach((v) => {
       if (v.dataset.view === 'list') listView(v, ctx);
       if (v.dataset.view === 'stats') statsView(v, ctx);
     });
     themeCounts(ctx);
-    if (ctx.generated) document.querySelectorAll('.feed-note').forEach((n) => n.insertAdjacentHTML('beforeend', ` <span>Updated ${esc(ago(ctx.generated))}.</span>`));
+    if (ctx.generated) document.querySelectorAll('.feed-note').forEach((n) => n.insertAdjacentHTML('beforeend', ` <span>Last change ${esc(/ago$/.test(ago(ctx.generated)) ? ago(ctx.generated) : 'on ' + ago(ctx.generated))}.</span>`));
   });
 
   // ------------------------------------------------------------------ cards
@@ -249,7 +261,7 @@
     }
     if (d.category === 'events-meetups') {
       const n = daysUntil(f.date);
-      if (n === null) return '';
+      if (n === null) return f.date_text ? '<span class="badge">Date in post</span>' : '';
       if (n < 0) return '<span class="badge muted">Past</span>';
       return `<span class="badge${n <= 7 ? ' urgent' : ''}">${n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : 'In ' + plural(n, 'day')}</span>`;
     }
@@ -279,9 +291,17 @@
       <h3><a class="card-link" href="${esc(postHref(d))}">${esc(d.title)}</a></h3>
       ${d.excerpt ? `<p class="excerpt">${esc(d.excerpt)}</p>` : ''}
       ${themeChips(d, ctx)}
+      ${unreadDate(d)}
       ${remindRow(d)}
       <div class="post-foot">${avatar(d, 22)}<a class="who" href="${esc(memberHref(d.author))}">${esc(d.author)}</a><span aria-hidden="true">·</span><span>${plural(d.comments || 0, 'reply', 'replies')}</span>${d.upvotes ? `<span aria-hidden="true">·</span><span title="Upvotes">↑ ${d.upvotes}</span>` : ''}<span aria-hidden="true">·</span><span>${esc(ago(d.updatedAt))}</span><span class="post-arrow" aria-hidden="true">↗</span></div>
     </article>`;
+  }
+
+  // a date the exporter could not read is shown as the author wrote it, with a pointer to the post
+  function unreadDate(d) {
+    const f = d.fields || {};
+    const raw = d.category === 'opportunities' && !parseDay(f.deadline) ? ['Deadline', f.deadline_text] : d.category === 'events-meetups' && !parseDay(f.date) ? ['Date', f.date_text] : null;
+    return raw && raw[1] ? `<p class="date-text">${raw[0]}: ${esc(raw[1])}, see the post</p>` : '';
   }
 
   // open calls get a one-click reminder: a calendar file with the deadline and alarms 7 days and 1 day before
@@ -298,8 +318,8 @@
     if (!day || daysUntil(f.date) < 0) return '';
     const ymd = (x) => `${x.getFullYear()}${String(x.getMonth() + 1).padStart(2, '0')}${String(x.getDate()).padStart(2, '0')}`;
     const next = new Date(day); next.setDate(day.getDate() + 1);
-    const details = [f.datetime ? 'Time: ' + f.datetime : '', d.excerpt || '', 'Details: ' + d.url].filter(Boolean).join('\n');
-    const g = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(d.title)}&dates=${ymd(day)}/${ymd(next)}&details=${encodeURIComponent(details)}&location=${encodeURIComponent(f.registration || d.url)}`;
+    const details = [f.datetime ? 'Time: ' + f.datetime : '', d.excerpt || '', f.registration ? 'Registration: ' + f.registration : '', 'Details: ' + d.url].filter(Boolean).join('\n');
+    const g = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(d.title)}&dates=${ymd(day)}/${ymd(next)}&details=${encodeURIComponent(details)}&location=${encodeURIComponent(f.location || f.registration || d.url)}`;
     return `<div class="cal-row"><a class="cal-btn" href="${esc(g)}" rel="noopener">Google Calendar</a><button type="button" class="cal-btn" data-ics="${d.number}">Download .ics</button></div>`;
   }
 
@@ -310,6 +330,7 @@
       ? `<div class="date-tile" aria-hidden="true"><span>${esc(day.toLocaleDateString('en-GB', { month: 'short' }))}</span><strong>${day.getDate()}</strong></div>`
       : '<div class="date-tile" aria-hidden="true"><span>Date</span><strong>?</strong></div>';
     const when = [f.format || 'Event', day ? fmtDay(f.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }) : '', f.datetime || ''].filter(Boolean).join(' · ');
+    const rawDate = unreadDate(d);
     return `<article class="post-card v2 event" style="--i:${i}">
       ${tile}
       <div class="event-body">
@@ -317,6 +338,7 @@
         <h3><a class="card-link" href="${esc(postHref(d))}">${esc(d.title)}</a></h3>
         ${d.excerpt ? `<p class="excerpt">${esc(d.excerpt)}</p>` : ''}
         ${themeChips(d, ctx)}
+        ${rawDate}
         ${calendarLinks(d)}
       </div>
     </article>`;
@@ -367,9 +389,11 @@
       `DTSTART;VALUE=DATE:${ymd(day)}`, `DTEND;VALUE=DATE:${ymd(next)}`,
       `SUMMARY:${icsText(deadline ? 'Deadline: ' + d.title : d.title)}`,
       `DESCRIPTION:${icsText(deadline
-        ? [`Deadline: ${f.deadline}`, f.kind, d.excerpt, f.official ? 'Official page: ' + f.official : '', page].filter(Boolean).join('\n')
-        : [f.datetime ? 'Time: ' + f.datetime : '', d.excerpt, d.url].filter(Boolean).join('\n'))}`,
+        ? [`Deadline: ${f.deadline}${f.deadline_time ? ', ' + f.deadline_time : ''}`, f.kind, d.excerpt, f.official ? 'Official page: ' + f.official : '', page].filter(Boolean).join('\n')
+        : [f.datetime ? 'Time: ' + f.datetime : '', d.excerpt, f.registration ? 'Registration: ' + f.registration : '', d.url].filter(Boolean).join('\n'))}`,
       `URL:${deadline ? page : d.url}`];
+    const where = deadline ? '' : f.location || f.registration || f.format || '';
+    if (where) lines.push(`LOCATION:${icsText(where)}`);
     if (deadline) {
       [['-P7D', '7 days'], ['-P1D', '1 day']].forEach(([t, label]) => lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(`Deadline: ${d.title} in ${label}`)}`, `TRIGGER:${t}`, 'END:VALARM'));
     }
@@ -425,7 +449,7 @@
     if (empty) empty.hidden = true;
 
     const facetValue = (d) => (facet === 'category' ? d.category : (d.fields || {})[facet] || '');
-    const facetLabel = (v) => (facet === 'category' ? (ctx.cats[v]?.short || v) : v);
+    const facetLabel = (v) => (facet === 'category' ? (ctx.cats[v]?.short || ctx.catNames[v] || v) : v);
     const facetOptions = [...new Set(items.map(facetValue).filter(Boolean))];
     const order = facet === 'category' ? Object.keys(ctx.cats) : (o.facetOrder || '').split(',').map((s) => s.trim());
     facetOptions.sort((a, b) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)) || a.localeCompare(b));
@@ -500,7 +524,8 @@
       if (!followSlot) return;
       let target = null;
       if (!state.q.trim() && !state.saved && !(state.facet && state.theme)) {
-        if (state.facet) target = FOLLOW.category(ctx.cats[state.facet] || { slug: state.facet, label: state.facet });
+        // only categories in taxonomy.json have a feed; GitHub's extra categories (General, Ideas...) are in "All discussions" only
+        if (state.facet) target = ctx.cats[state.facet] ? FOLLOW.category(ctx.cats[state.facet]) : null;
         else if (state.theme) target = FOLLOW.themeLocal(ctx.themeBySlug[state.theme]);
         else target = FOLLOW.all;
       }
@@ -561,7 +586,7 @@
         if (!more.hidden) {
           const href = o.moreHref ? link(o.moreHref.replace('{t}', params.get(o.themeFrom || 't') || '').replace('{u}', encodeURIComponent(author || ''))) : '';
           more.innerHTML = href
-            ? `<a class="${o.card === 'compact' ? 'link-btn' : 'button light'}" href="${esc(href)}">See all ${sorted.length} ${esc(noun)} →</a>`
+            ? `<a class="${o.card === 'compact' ? 'link-btn' : 'button light'}" href="${esc(href)}">${o.moreLabel ? esc(o.moreLabel) : `See all ${sorted.length} ${esc(noun)}`} →</a>`
             : `<button type="button" class="button light">Show more (${sorted.length - state.shown})</button>`;
         }
       }
@@ -652,7 +677,7 @@
     const slot = (n) => el.querySelector(`[data-slot="${n}"]`);
     if (!t) {
       seo({ title: 'Theme not found — City Computing Collective', noindex: true });
-      document.querySelectorAll('[data-slot="feed"], [data-slot="empty-follow"]').forEach((b) => { b.hidden = true; });
+      document.querySelectorAll('[data-slot="feed"], [data-slot="empty-follow"], [data-slot="browse"], .hub-actions [data-compose], [data-view="network"]').forEach((b) => { b.hidden = true; });
       slot('title').textContent = 'Theme not found.';
       slot('blurb').textContent = 'Choose one of the eight research themes below.';
       document.querySelectorAll('[data-hide-target]').forEach((s) => { s.hidden = true; });
@@ -734,8 +759,15 @@
     root.querySelectorAll('script,style,iframe,object,embed,form,input,button,select,textarea,link,meta,base').forEach((n) => n.remove());
     root.querySelectorAll('*').forEach((el) => {
       [...el.attributes].forEach((a) => {
-        const n = a.name.toLowerCase(), v = a.value.trim().toLowerCase();
-        if (n.startsWith('on') || n === 'style' || n === 'srcset' || ((n === 'href' || n === 'src' || n === 'xlink:href') && /^(javascript|vbscript|data):/.test(v))) el.removeAttribute(a.name);
+        const n = a.name.toLowerCase();
+        if (n.startsWith('on') || n === 'style' || n === 'srcset') { el.removeAttribute(a.name); return; }
+        if (n === 'href' || n === 'src' || n === 'xlink:href') {
+          // allow-list: web and mail addresses, "#" anchors and relative paths. Tabs, newlines and control characters are
+          // ignored by browsers inside a scheme ("java\nscript:"), so remove them before looking at it.
+          const v = a.value.replace(/[\u0000-\u0020\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/g, '');
+          const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(v);
+          if (scheme && !/^(https?|mailto)$/i.test(scheme[1])) el.removeAttribute(a.name);
+        }
       });
       if (el.tagName === 'A') el.setAttribute('rel', 'noopener nofollow ugc');
       if (el.tagName === 'IMG') { el.setAttribute('loading', 'lazy'); el.setAttribute('decoding', 'async'); }
@@ -754,6 +786,19 @@
     return root.innerHTML;
   }
   const textOf = (html, n = 500) => { const d = new DOMParser().parseFromString(html || '', 'text/html'); return (d.body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, n); };
+
+  // the deadline or event date of a post, with the time and time zone when the author gave one
+  function dateFact(d) {
+    const f = d.fields || {};
+    const key = d.category === 'opportunities' ? 'deadline' : d.category === 'events-meetups' ? 'date' : '';
+    if (!key) return '';
+    const label = key === 'deadline' ? 'Deadline' : 'Date';
+    if (parseDay(f[key])) {
+      const time = key === 'deadline' ? f.deadline_time : f.datetime;
+      return `<dt>${label}</dt><dd>${esc(fmtDay(f[key], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}${time ? `<br>${esc(time)}` : ''}</dd>`;
+    }
+    return f[key + '_text'] ? `<dt>${label}</dt><dd>${esc(f[key + '_text'])}<br><small>Not read as a date, see the post.</small></dd>` : '';
+  }
 
   function postView(el, ctx) {
     const num = params.get('n');
@@ -782,6 +827,7 @@
         <dt>Kind</dt><dd><a href="${esc(link('community.html?category=' + d.category + '#browse'))}">${esc(cat.label || d.categoryName)}</a></dd>
         <dt>Posted</dt><dd>${esc(new Date(d.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</dd>
         <dt>Replies</dt><dd>${d.comments || 0}</dd>${d.upvotes ? `<dt>Upvotes</dt><dd>${d.upvotes}</dd>` : ''}
+        ${dateFact(d)}
         ${Object.entries(d.fields || {}).filter(([k]) => ['stage', 'status', 'kind', 'geography', 'format', 'location', 'role'].includes(k)).map(([k, v]) => `<dt>${esc(k[0].toUpperCase() + k.slice(1))}</dt><dd>${esc(v)}</dd>`).join('')}
       </dl></div>
       ${related.length ? `<div class="panel"><p class="panel-title">Related</p><ul class="compact-list">${related.map((x) => compactCard(x, ctx)).join('')}</ul></div>` : ''}
@@ -799,11 +845,12 @@
         <article class="reply${c.isAnswer ? ' is-answer' : ''}${nested ? ' nested' : ''}">
           <header>${avatar(c, nested ? 24 : 30)}<a class="who" href="${esc(memberHref(c.author))}">${esc(c.author)}</a><span>${esc(ago(c.createdAt))}</span>${c.upvotes ? `<span title="Upvotes">↑ ${c.upvotes}</span>` : ''}${c.isAnswer ? '<span class="badge good">Accepted answer</span>' : ''}</header>
           <div class="post-body">${cleanHTML(c.bodyHTML)}</div>
+          ${c.earlierReplies ? `<a class="more-on-gh" href="${esc(d.url)}">${plural(c.earlierReplies, 'earlier reply', 'earlier replies')} to this comment ${c.earlierReplies === 1 ? 'is' : 'are'} only on GitHub ↗</a>` : ''}
           ${(c.replies || []).map((r) => reply(r, true)).join('')}
           ${c.moreReplies ? `<a class="more-on-gh" href="${esc(d.url)}">${plural(c.moreReplies, 'more reply', 'more replies')} on GitHub ↗</a>` : ''}
         </article>`;
       slot('replies').innerHTML = comments.length
-        ? `<h2>${plural(d.comments || comments.length, 'reply', 'replies')}</h2>${comments.map((c) => reply(c, false)).join('')}${post.moreComments ? `<a class="more-on-gh" href="${esc(d.url)}">${plural(post.moreComments, 'more reply', 'more replies')} on GitHub ↗</a>` : ''}`
+        ? `<h2>${plural(d.comments || comments.length, 'reply', 'replies')}</h2>${post.earlierComments ? `<a class="more-on-gh" href="${esc(d.url)}">${plural(post.earlierComments, 'earlier reply', 'earlier replies')} ${post.earlierComments === 1 ? 'is' : 'are'} only on GitHub ↗</a>` : ''}${comments.map((c) => reply(c, false)).join('')}${post.moreComments ? `<a class="more-on-gh" href="${esc(d.url)}">${plural(post.moreComments, 'more reply', 'more replies')} on GitHub ↗</a>` : ''}`
         : `<div class="no-replies"><strong>${d.category === 'q-a' ? 'No answers yet.' : 'No replies yet.'}</strong><p>${d.category === 'q-a' ? 'If you know something that helps, answer on GitHub.' : 'Be the first to reply on GitHub.'}</p></div>`;
       slot('cta').innerHTML = `<a class="button primary" href="${esc(d.url)}">${d.category === 'q-a' && !d.answered ? 'Answer on GitHub' : 'Reply on GitHub'} ↗</a><span>Replies use a free GitHub account and appear here after the next refresh.</span>`;
       postLD(d, post, comments);
@@ -851,8 +898,9 @@
     { key: 'xurbanai', name: 'XUrbanAI', base: LOCAL ? '/xurbanai' : 'https://xurbanai.com' },
     { key: 'urbanprobe', name: 'UrbanProbe', base: LOCAL ? '/urbanprobe' : 'https://urbanprobe.com' },
   ];
-  function networkReleases(el) {
+  function networkReleases(el, ctx) {
     const slug = el.dataset.themeFrom ? params.get(el.dataset.themeFrom) : el.dataset.theme;
+    if (el.dataset.themeFrom && !ctx.themeBySlug[slug]) return; // no or unknown theme: the section stays hidden
     Promise.all(NETWORK.map((s) => Promise.all([getJSON(`${s.base}/data/${example ? 'examples/' : ''}registry.json`), getJSON(`${s.base}/data/schema.json`)])
       .then(([data, schema]) => (schema['x-registries'] || []).flatMap((r) => (data[r.key] || []).filter((e) => e.status === 'released' && (!slug || (e.themes || []).includes(slug)))
         .map((e) => ({ site: s, reg: r, e }))))
@@ -898,10 +946,12 @@
       <div class="compose-foot">
         <p class="hint">Posting needs a free GitHub account. Posts are public; share only what you choose.</p>
         <a class="button primary" data-compose-go href="${REPO}/new/choose">Continue on GitHub <span aria-hidden="true">↗</span></a>
+        <div class="compose-peek" aria-hidden="true"></div>
       </div>`;
     document.body.appendChild(dialog);
     const detail = dialog.querySelector('.compose-detail');
     const go = dialog.querySelector('[data-compose-go]');
+    const peek = dialog.querySelector('.compose-peek');
     const buttons = [...dialog.querySelectorAll('.compose-option')];
     let themeHint = '';
 
@@ -920,6 +970,8 @@
         <p class="needs-title">The form asks for</p>
         <ul class="needs">${(c.needs || []).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
         ${themeHint ? `<p class="theme-hint">Choose <strong>${esc(themeHint)}</strong> under Research themes so the post appears in this theme.</p>` : ''}`;
+      // on phones the detail panel sits below the eight options, so the footer repeats the choice (shown by CSS on narrow screens only)
+      peek.innerHTML = `<span class="peek-needs"><strong>${esc(c.action)}</strong> asks for: ${esc((c.needs || []).join(', '))}.</span>${themeHint ? `<span class="peek-theme">Choose ${esc(themeHint)} under Research themes.</span>` : ''}`;
       // the action lives in a footer that never scrolls away
       go.href = `${REPO}/new?category=${encodeURIComponent(c.slug)}`;
       go.setAttribute('aria-label', `Continue on GitHub: ${c.action}`);
