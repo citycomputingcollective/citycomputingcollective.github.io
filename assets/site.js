@@ -894,9 +894,14 @@
           ${options.map((c, i) => `<button type="button" class="compose-option" role="radio" aria-checked="false" data-slug="${c.slug}" tabindex="${i ? -1 : 0}"><span class="dot ${esc(c.dot)}"></span><span><strong>${esc(c.action)}</strong><small>${esc(c.summary || '')}</small></span></button>`).join('')}
         </div>
         <div class="compose-detail" aria-live="polite"></div>
+      </div>
+      <div class="compose-foot">
+        <p class="hint">Posting needs a free GitHub account. Posts are public; share only what you choose.</p>
+        <a class="button primary" data-compose-go href="${REPO}/new/choose">Continue on GitHub <span aria-hidden="true">↗</span></a>
       </div>`;
     document.body.appendChild(dialog);
     const detail = dialog.querySelector('.compose-detail');
+    const go = dialog.querySelector('[data-compose-go]');
     const buttons = [...dialog.querySelectorAll('.compose-option')];
     let themeHint = '';
 
@@ -914,11 +919,10 @@
         <p>${esc(c.summary || '')}</p>
         <p class="needs-title">The form asks for</p>
         <ul class="needs">${(c.needs || []).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
-        ${themeHint ? `<p class="theme-hint">Choose <strong>${esc(themeHint)}</strong> under Research themes so the post appears in this theme.</p>` : ''}
-        <div class="compose-actions">
-          <a class="button primary" href="${REPO}/new?category=${encodeURIComponent(c.slug)}">Continue on GitHub <span aria-hidden="true">↗</span></a>
-          <p class="hint">Posting needs a free GitHub account. Posts are public; share only what you choose.</p>
-        </div>`;
+        ${themeHint ? `<p class="theme-hint">Choose <strong>${esc(themeHint)}</strong> under Research themes so the post appears in this theme.</p>` : ''}`;
+      // the action lives in a footer that never scrolls away
+      go.href = `${REPO}/new?category=${encodeURIComponent(c.slug)}`;
+      go.setAttribute('aria-label', `Continue on GitHub: ${c.action}`);
     }
 
     dialog.addEventListener('click', (e) => {
