@@ -30,6 +30,9 @@
   }
   var FOLLOW_PAGE = new URL('follow.html', ROOT).href;
   // Keep example mode (?src=example) when going to the subscription centre.
+  function isExample() {
+    try { return new URLSearchParams(location.search).get('src') === 'example'; } catch (e) { return false; }
+  }
   function followPageHref() {
     var u = new URL('follow.html', ROOT);
     try {
@@ -53,7 +56,7 @@
   var COPY = {
     email: 'Blogtrottr, a free service, emails you each new item. Its emails carry ads and an unsubscribe link.',
     reader: 'Paste this address into Feedly or any other feed reader.',
-    calendar: 'New events appear in your calendar by themselves. Google Calendar can take up to a day to update.',
+    calendar: 'New dates appear in your calendar by themselves. Google Calendar can take up to a day to update.',
     discussions: 'With a GitHub account: open the repository, choose Watch, then Custom, and tick Discussions.',
     releases: 'With a GitHub account: open the repository, choose Watch, then Custom, and tick Releases.',
     thread: 'With a GitHub account: open this discussion and press Subscribe to hear about every reply.',
@@ -312,7 +315,8 @@
       dialog.scrollTop = 0;
       var first = body.querySelector('a[href], button, input[type="email"]');
       if (first) first.focus(); else dialog.querySelector('.follow-close').focus();
-      if (feed) checkFeed(feed, myToken);
+      // Example previews (?src=example) show sample items, so an empty real feed would contradict the page.
+      if (feed && !isExample()) checkFeed(feed, myToken);
     });
   }
 
