@@ -15,6 +15,7 @@ on:
 permissions:
   contents: write
   discussions: read
+  pages: write
 
 concurrency:
   group: discussions-feed
@@ -41,6 +42,7 @@ jobs:
         run: python .github/scripts/check_feeds.py
 
       - name: Commit if changed
+        id: commit
         run: |
           if [ -z "$(git status --porcelain -- data feeds sitemap.xml)" ]; then
             echo "No changes to commit"
@@ -53,3 +55,15 @@ jobs:
           # another run may have pushed since this one started
           git pull --rebase
           git push
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the site
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A commit pushed with the workflow token does not start a GitHub Pages build
+          # (https://docs.github.com/en/actions/concepts/security/github_token), so ask for one.
+          # This has the same effect as a push to main and needs no extra commit.
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" --silent
+          echo "Requested a GitHub Pages build."
