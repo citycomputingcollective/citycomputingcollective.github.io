@@ -59,6 +59,9 @@ TAXONOMY = json.loads((ROOT / "data" / "taxonomy.json").read_text(encoding="utf-
 THEMES = [t["label"] for t in TAXONOMY["themes"]]
 MAX_DISCUSSIONS = 500
 MAX_FEED_ITEMS = 50
+# Form fields that hold a web address: they are kept whole (see first_url), never shortened like prose.
+URL_FIELDS = {"official", "registration"}
+CATEGORY_LABEL = {c["slug"]: c["label"] for c in TAXONOMY["categories"]}
 STATIC_PAGES = ["", "community.html", "people.html", "projects.html", "resources.html", "opportunities.html",
                 "about.html", "join.html", "follow.html"]
 
@@ -69,8 +72,8 @@ EXPORT = {
     "project-showcase": {"keep": ["status"], "excerpt": "question"},
     "datasets-data-requests": {"keep": ["kind"], "excerpt": "use"},
     "tools-code-methods": {"keep": ["kind"], "excerpt": "problem"},
-    "opportunities": {"keep": ["kind", "deadline", "official"], "excerpt": "relevance", "dates": ["deadline"]},
-    "events-meetups": {"keep": ["date", "datetime", "format", "registration"], "excerpt": "description", "dates": ["date"]},
+    "opportunities": {"keep": ["kind", "deadline", "deadline_time", "official"], "excerpt": "relevance", "dates": ["deadline"]},
+    "events-meetups": {"keep": ["date", "datetime", "format", "location", "registration"], "excerpt": "description", "dates": ["date"]},
     "q-a": {"keep": ["geography"], "excerpt": "context"},
 }
 
@@ -83,12 +86,12 @@ query($owner: String!, $name: String!, $after: String) {
         number title url body bodyHTML createdAt updatedAt upvoteCount isAnswered locked
         category { name slug }
         author { login url avatarUrl }
-        comments(first: 40) {
+        comments(last: 40) {
           totalCount
           nodes {
             url bodyHTML createdAt upvoteCount isAnswer
             author { login url avatarUrl }
-            replies(first: 20) { totalCount nodes { url bodyHTML createdAt upvoteCount author { login url avatarUrl } } }
+            replies(last: 20) { totalCount nodes { url bodyHTML createdAt upvoteCount author { login url avatarUrl } } }
           }
         }
       }
@@ -116,9 +119,15 @@ def load_templates():
 
 
 def check_templates():
-    _, theme_options = load_templates()
+    labels, theme_options = load_templates()
     problems = []
-    for slug in EXPORT:
+    for slug, spec in EXPORT.items():
+        # fields are matched to answers by their label, so every id the exporter reads must exist in the template
+        used = list(spec["keep"]) + [spec["excerpt"], "themes"] + list(spec.get("dates", [])) + (["directory"] if spec.get("directory_only") else [])
+        have = set(labels.get(slug, {}).values())
+        for fid in dict.fromkeys(used):
+            if fid not in have:
+                problems.append(f"{slug}.yml has no field with id '{fid}', which the exporter reads")
         if slug not in theme_options:
             problems.append(f"{slug}.yml has no 'themes' field")
         elif theme_options[slug] != THEMES:
@@ -166,6 +175,19 @@ def normalize_date(text):
         return None
 
 
+def first_url(text):
+    """The first http(s) address in a form answer, exactly as typed (no cleaning, no length limit), or ''."""
+    m = re.search(r"https?://\S+", text or "")
+    if not m:
+        return ""
+    url, before = m.group(0), (text or "")[:m.start()]
+    if before.endswith("](") and url.endswith(")"):  # [label](https://...) written by hand
+        url = url[:-1]
+    if before.endswith("<") and url.endswith(">"):  # <https://...>
+        url = url[:-1]
+    return url
+
+
 def plain(text, limit=200):
     """Markdown to a short plain-text excerpt."""
     t = re.sub(r"```.*?```", " ", text or "", flags=re.S)
@@ -196,12 +218,18 @@ def themes_in(value):
     return [label for label in THEMES if value and label in value]
 
 
+def clean_title(node):
+    """The title without a leading [tag]; 'Discussion #n' when nothing is left (an empty title would fail check_feeds.py)."""
+    raw = node.get("title") or ""
+    return re.sub(r"^\s*\[[^\]]{1,24}\]\s*", "", raw).strip() or raw.strip() or f"Discussion #{node['number']}"
+
+
 def reduce(node, label_maps):
     cat = node["category"]["slug"]
     author = node.get("author") or {}
     item = {
         "number": node["number"],
-        "title": re.sub(r"^\s*\[[^\]]{1,24}\]\s*", "", node["title"]).strip() or node["title"],
+        "title": clean_title(node),
         "url": node["url"],
         "category": cat,
         "categoryName": node["category"]["name"],
@@ -222,10 +250,15 @@ def reduce(node, label_maps):
     form = parse_form(node.get("body"), label_maps.get(cat, {}))
     item["themes"] = themes_in(form.get("themes", ""))
     item["excerpt"] = plain(form.get(spec["excerpt"], ""))
-    fields = {k: plain(form[k], 120) for k in spec["keep"] if k in form}
+    fields = {k: (first_url(form[k]) if k in URL_FIELDS else plain(form[k], 120)) for k in spec["keep"] if k in form}
     for k in spec.get("dates", []):
         if k in fields:
-            fields[k] = normalize_date(form[k]) or ""
+            day = normalize_date(form[k])
+            if not day:
+                # keep what the author wrote so the site can say "see the post"; never guess an ambiguous date
+                print(f"::warning::Discussion #{node['number']}: could not read the {k} {plain(form[k], 120)!r} as a date (use YYYY-MM-DD)")
+                fields[f"{k}_text"] = fields[k]
+            fields[k] = day or ""
     if spec.get("directory_only"):
         listed = bool(re.search(r"-\s*\[[xX]\]", form.get("directory", "")))
         if listed:
@@ -244,7 +277,10 @@ def person(a):
 
 
 def post_file(node, item):
-    """Body and replies for the on-site post page, or None when the text should stay on GitHub."""
+    """Body and replies for the on-site post page, or None when the text should stay on GitHub.
+
+    The query asks for the newest comments and replies, so on a long thread the ones left out are the earliest;
+    earlierComments / earlierReplies count them and the page links to GitHub for those."""
     if item["category"] == "introductions" and not item.get("directory"):
         return None
     comments = []
@@ -253,9 +289,9 @@ def post_file(node, item):
                          "isAnswer": bool(c.get("isAnswer")), "bodyHTML": c.get("bodyHTML", ""),
                          "replies": [{**person(r.get("author")), "url": r.get("url", ""), "createdAt": r["createdAt"], "upvotes": r.get("upvoteCount", 0), "bodyHTML": r.get("bodyHTML", "")}
                                      for r in ((c.get("replies") or {}).get("nodes") or [])],
-                         "moreReplies": max(0, ((c.get("replies") or {}).get("totalCount") or 0) - len((c.get("replies") or {}).get("nodes") or []))})
+                         "earlierReplies": max(0, ((c.get("replies") or {}).get("totalCount") or 0) - len((c.get("replies") or {}).get("nodes") or []))})
     return {"number": node["number"], "bodyHTML": node.get("bodyHTML", ""), "comments": comments,
-            "moreComments": max(0, ((node.get("comments") or {}).get("totalCount") or 0) - len(comments))}
+            "earlierComments": max(0, ((node.get("comments") or {}).get("totalCount") or 0) - len(comments))}
 
 
 # ------------------------------------------------------------------ file helpers
@@ -303,11 +339,16 @@ def slug_file(value):
     return re.sub(r"[^A-Za-z0-9_-]", "_", value)
 
 
+def category_label(d):
+    """Our own label for a known category ('Questions', not GitHub's 'Q&A'); GitHub's name for any other."""
+    return CATEGORY_LABEL.get(d["category"]) or d.get("categoryName") or d["category"]
+
+
 def discussion_item(d):
     return {"title": d["title"], "link": f"{SITE}/post.html?n={d['number']}", "guid": d["url"], "permalink": True,
             "date": when(d["createdAt"]), "creator": d.get("author", ""),
-            "categories": [c for c in [d.get("categoryName", "")] + d.get("themes", []) if c],
-            "description": d.get("excerpt") or d.get("categoryName", "")}
+            "categories": [c for c in [category_label(d)] + d.get("themes", []) if c],
+            "description": d.get("excerpt") or category_label(d) or d["title"]}
 
 
 def reply_items(number, title, post):
@@ -396,10 +437,11 @@ def event_entries(discussions):
         f = d.get("fields") or {}
         if d["category"] != "events-meetups" or not f.get("date"):
             continue
-        desc = "\n".join(x for x in [("Time: " + f["datetime"]) if f.get("datetime") else "", d.get("excerpt", ""), d["url"]] if x)
+        desc = "\n".join(x for x in [("Time: " + f["datetime"]) if f.get("datetime") else "", d.get("excerpt", ""),
+                                     ("Registration: " + f["registration"]) if f.get("registration") else "", d["url"]] if x)
         out.append({"uid": f"ccc-{d['number']}@citycomputingcollective.com", "stamp": when(d["updatedAt"]),
                     "day": dt.date.fromisoformat(f["date"]), "summary": d["title"], "description": desc, "url": d["url"],
-                    "location": f.get("registration") or f.get("format") or ""})
+                    "location": f.get("location") or f.get("registration") or f.get("format") or ""})
     return out
 
 
@@ -410,7 +452,8 @@ def deadline_entries(discussions):
         if d["category"] != "opportunities" or not f.get("deadline"):
             continue
         page = f"{SITE}/post.html?n={d['number']}"
-        desc = "\n".join(x for x in [f"Deadline: {f['deadline']}", f.get("kind", ""), d.get("excerpt", ""),
+        when_text = f"Deadline: {f['deadline']}" + (f", {f['deadline_time']}" if f.get("deadline_time") else "")
+        desc = "\n".join(x for x in [when_text, f.get("kind", ""), d.get("excerpt", ""),
                                      ("Official page: " + f["official"]) if f.get("official") else "", page] if x)
         out.append({"uid": f"ccc-deadline-{d['number']}@citycomputingcollective.com", "stamp": when(d["updatedAt"]),
                     "day": dt.date.fromisoformat(f["deadline"]), "summary": f"Deadline: {d['title']}", "description": desc,
@@ -481,7 +524,7 @@ def sitemap_text(discussions, posts):
 
 
 def fetch(owner, name, token):
-    nodes, after = [], None
+    nodes, after, more = [], None, False
     while len(nodes) < MAX_DISCUSSIONS:
         payload = json.dumps({"query": QUERY, "variables": {"owner": owner, "name": name, "after": after}}).encode()
         req = urllib.request.Request("https://api.github.com/graphql", data=payload, headers={
@@ -492,9 +535,12 @@ def fetch(owner, name, token):
             sys.exit("GraphQL error: " + json.dumps(out["errors"])[:500])
         page = out["data"]["repository"]["discussions"]
         nodes += page["nodes"]
-        if not page["pageInfo"]["hasNextPage"]:
+        more = page["pageInfo"]["hasNextPage"]
+        if not more:
             break
         after = page["pageInfo"]["endCursor"]
+    if more:
+        print(f"::warning::Only the {len(nodes)} most recently active discussions were exported; GitHub has more, which are left out of the site and the feeds until MAX_DISCUSSIONS is raised")
     return nodes
 
 

@@ -8,7 +8,8 @@ body:
     id: role
     attributes:
       label: Name or preferred name and current role
-      placeholder: Researcher, student, practitioner, community member, or other role
+      description: Write your name or a preferred name, then your role. This line is your heading in the People directory.
+      placeholder: "Alex Chen, PhD student in urban planning"
     validations:
       required: true
   - type: input
